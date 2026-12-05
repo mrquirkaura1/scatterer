@@ -1,0 +1,17 @@
+schema_version = "1.0.0"
+
+id = "scatterer"
+version = "1.5.0"
+name = "Scatterer"
+tagline = "Paint collections of objects onto surfaces with a brush"
+maintainer = "Scatterer"
+type = "add-on"
+website = "https://github.com/mrquirkaura1/scatterer"
+
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:MIT",
+]
+
+tags = ["Object", "Paint"]

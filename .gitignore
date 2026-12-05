@@ -1,0 +1,10 @@
+# build output
+*.zip
+
+# old local copies
+scatterer-*/
+
+# Python / Blender
+__pycache__/
+*.pyc
+*.blend1
