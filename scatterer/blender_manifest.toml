@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "scatterer"
-version = "1.5.0"
+version = "1.6.0"
 name = "Scatterer"
 tagline = "Paint collections of objects onto surfaces with a brush"
 maintainer = "Scatterer"
@@ -15,3 +15,7 @@ license = [
 ]
 
 tags = ["Object", "Paint"]
+
+[permissions]
+network = "Check GitHub for new versions of Scatterer"
+files = "Save stored models and updates in Blender's user folder"

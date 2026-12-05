@@ -19,7 +19,7 @@ It also keeps a personal **Storage** library, so your favourite models are avail
 - **Stable layouts.** Painting more area never moves the objects already there.
 - **Storage library.** Right-click any object → *Scatterer: Put in Storage*. It's saved with its materials, a thumbnail picture is made, and it can be added to any Scatterer in any .blend file.
 - **Models update themselves.** Rotate, rescale or swap a model and the painted copies follow.
-- **In-panel updater.** Drop a newer `scatterer-x.y.z.zip` into the updates folder and click **Update Add-on**, with no restart needed.
+- **Auto-updates from GitHub.** Push to `main` and every installed copy picks up the new version within minutes, with no restart. You can also drop a zip into the updates folder and click **Update Add-on**.
 - **Non-destructive.** It's a normal Geometry Nodes modifier: hide it, reorder it, or apply it whenever you like.
 
 ## Requirements
@@ -61,7 +61,9 @@ Stored models live in Blender's user data folder (`…/Blender/<version>/datafil
 
 ### Updating
 
-Put a newer `scatterer-x.y.z.zip` into `…/Blender/<version>/datafiles/scatterer_updates`. An **Update to x.y.z** button appears at the bottom of the Scatterer panel, and Blender doesn't need a restart.
+**Automatic (from GitHub):** Scatterer checks this repo every 10 minutes and when Blender starts. When a newer commit changes the `scatterer/` folder on `main`, it downloads that commit and installs it in the background, with no restart. It waits until you finish painting first. The bottom of the Scatterer panel has the on/off switch, a "check now" button, and the installed build. This needs **Preferences → System → Allow Online Access**; if that's off, the panel shows a button to turn it on. A copy with a higher version number than GitHub's is never replaced by an older one.
+
+**By hand:** put a newer `scatterer-x.y.z.zip` into `…/Blender/<version>/datafiles/scatterer_updates`. An **Update to x.y.z** button appears at the bottom of the Scatterer panel, and Blender doesn't need a restart.
 
 Files painted with an older version show an **Upgrade (keeps your paint)** button. It keeps the painted area and object count.
 

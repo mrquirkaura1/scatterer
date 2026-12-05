@@ -5,7 +5,7 @@
 bl_info = {
     "name": "Scatterer",
     "author": "Scatterer",
-    "version": (1, 5, 0),
+    "version": (1, 6, 0),
     "blender": (4, 2, 0),
     "location": "Add Modifier > Scatterer  |  3D View > Sidebar (N) > Scatterer",
     "description": "Paint a collection of objects onto surfaces with a circle brush",
@@ -1171,6 +1171,195 @@ class SCATTERER_OT_update(bpy.types.Operator):
         return {'FINISHED'}
 
 
+# ---------------------------------------------------------------------------
+# Auto-update from GitHub: every push to the repo that changes the add-on
+# folder is downloaded and installed by itself (no restart).
+# ---------------------------------------------------------------------------
+
+GITHUB_REPO = "mrquirkaura1/scatterer"
+GITHUB_BRANCH = "main"
+GITHUB_FOLDER = "scatterer"      # the add-on's folder inside the repo
+GITHUB_EVERY = 10 * 60           # seconds between checks
+SHA_FILE = "build_sha.txt"       # which commit this copy was built from
+
+_gh = {"state": "idle", "msg": "", "zip": None, "sha": None, "ver": None,
+       "last": 0.0, "busy": False, "skip": None}
+_painting = [False]
+
+
+def installed_sha():
+    try:
+        with open(os.path.join(os.path.dirname(__file__), SHA_FILE), encoding="utf8") as f:
+            return f.read().strip() or None
+    except Exception:
+        return None
+
+
+def _addon_prefs():
+    try:
+        return bpy.context.preferences.addons[__package__].preferences
+    except Exception:
+        return None
+
+
+def auto_update_on():
+    p = _addon_prefs()
+    return p is None or p.auto_update
+
+
+def online_allowed():
+    return bool(getattr(bpy.app, "online_access", True))
+
+
+def _gh_get(url, timeout=20):
+    import urllib.request
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "scatterer-blender-addon",
+        "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _gh_worker(work_dir, have_sha, have_ver, skip_sha):
+    """Runs in a background thread: no bpy calls in here."""
+    import io
+    import json
+    import zipfile
+    try:
+        data = json.loads(_gh_get(
+            f"https://api.github.com/repos/{GITHUB_REPO}/commits"
+            f"?path={GITHUB_FOLDER}&sha={GITHUB_BRANCH}&per_page=1"))
+        if not data:
+            _gh.update(state="error", msg="Add-on folder not found on GitHub")
+            return
+        sha = data[0]["sha"]
+        if sha == have_sha or sha == skip_sha:
+            _gh.update(state="ok", msg="Up to date with GitHub", sha=sha)
+            return
+        raw = _gh_get(f"https://codeload.github.com/{GITHUB_REPO}/zip/{sha}", timeout=60)
+        files = {}
+        with zipfile.ZipFile(io.BytesIO(raw)) as src:
+            for name in src.namelist():
+                parts = name.split("/", 2)        # "<repo>-<sha>/scatterer/<file>"
+                if len(parts) == 3 and parts[1] == GITHUB_FOLDER and parts[2] and not name.endswith("/"):
+                    if "__pycache__" in parts[2]:
+                        continue
+                    files[parts[2]] = src.read(name)
+        manifest = files.get("blender_manifest.toml", b"").decode("utf8", "replace")
+        ver = None
+        for line in manifest.splitlines():
+            if line.startswith("version"):
+                ver = _parse_version(line)
+                break
+        if ver is None or "__init__.py" not in files:
+            _gh.update(state="error", msg="GitHub copy is missing files", skip=sha)
+            return
+        if ver < have_ver:
+            # this copy is newer than what is on GitHub (e.g. testing before a push)
+            _gh.update(state="ok", msg=f"Newer than GitHub ({_ver_text(ver)})", skip=sha, sha=sha)
+            return
+        os.makedirs(work_dir, exist_ok=True)
+        for old in os.listdir(work_dir):
+            if old.endswith(".zip"):
+                try:
+                    os.remove(os.path.join(work_dir, old))
+                except OSError:
+                    pass
+        path = os.path.join(work_dir, f"scatterer-{_ver_text(ver)}-{sha[:7]}.zip")
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as out:
+            for name, blob in files.items():
+                out.writestr(name, blob)
+            out.writestr(SHA_FILE, sha)
+        _gh.update(state="ready", msg=f"Installing {_ver_text(ver)} ({sha[:7]})", zip=path, sha=sha, ver=ver)
+    except Exception as ex:
+        _gh.update(state="error", msg=f"Could not reach GitHub ({type(ex).__name__})")
+    finally:
+        _gh["busy"] = False
+        _tag_redraw_later[0] = True
+
+
+_tag_redraw_later = [False]
+
+
+def gh_check(force=False):
+    """Start a check in the background. Returns False if not allowed right now."""
+    import threading
+    import time
+    if _gh["busy"] or not online_allowed() or (not force and not auto_update_on()):
+        return False
+    _gh.update(busy=True, state="checking", msg="Checking GitHub...", last=time.time())
+    work = bpy.utils.user_resource('DATAFILES', path="scatterer_github", create=True)
+    threading.Thread(target=_gh_worker, daemon=True,
+                     args=(work, installed_sha(), current_version(),
+                           None if force else _gh["skip"])).start()
+    return True
+
+
+def _gh_timer():
+    import time
+    try:
+        if _tag_redraw_later[0]:
+            _tag_redraw_later[0] = False
+            for win in bpy.context.window_manager.windows:
+                for area in win.screen.areas:
+                    if area.type == 'VIEW_3D':
+                        area.tag_redraw()
+        if _gh["state"] == "ready" and _gh["zip"] and not _painting[0]:
+            path = _gh["zip"]
+            _gh.update(state="installing", zip=None)
+            print("Scatterer: updating from GitHub:", path)
+            bpy.app.timers.register(functools.partial(_install_update, path), first_interval=0.1)
+        if auto_update_on() and online_allowed() and time.time() - _gh["last"] > GITHUB_EVERY:
+            gh_check()
+    except Exception as ex:
+        print("Scatterer: GitHub check failed:", ex)
+    return 5.0
+
+
+class SCATTERER_OT_github_check(bpy.types.Operator):
+    """Check GitHub for a newer version now and install it"""
+    bl_idname = "scatterer.github_check"
+    bl_label = "Check GitHub Now"
+
+    def execute(self, context):
+        if not online_allowed():
+            self.report({'WARNING'}, "Allow Online Access first (button in the Scatterer panel)")
+            return {'CANCELLED'}
+        if not gh_check(force=True):
+            self.report({'INFO'}, "Already checking...")
+        if not bpy.app.timers.is_registered(_gh_timer):
+            bpy.app.timers.register(_gh_timer, first_interval=1.0, persistent=True)
+        return {'FINISHED'}
+
+
+class SCATTERER_OT_allow_online(bpy.types.Operator):
+    """Turn on Blender's "Allow Online Access" (Preferences > System) so Scatterer can update itself from GitHub"""
+    bl_idname = "scatterer.allow_online"
+    bl_label = "Allow Online Access"
+
+    def execute(self, context):
+        context.preferences.system.use_online_access = True
+        try:
+            if not context.preferences.use_preferences_save:
+                bpy.ops.wm.save_userpref()
+        except Exception:
+            pass
+        gh_check(force=True)
+        return {'FINISHED'}
+
+
+class ScattererPreferences(bpy.types.AddonPreferences):
+    bl_idname = __package__
+
+    auto_update: BoolProperty(
+        name="Auto-update from GitHub",
+        description=f"Install new versions pushed to github.com/{GITHUB_REPO} by themselves",
+        default=True)
+
+    def draw(self, context):
+        draw_github_box(self.layout)
+
+
 def _find_layer_collection(layer_coll, coll):
     if layer_coll.collection == coll:
         return layer_coll
@@ -1548,10 +1737,12 @@ class OBJECT_OT_scatterer_paint(bpy.types.Operator):
             draw_brush_cb, (self,), 'WINDOW', 'POST_VIEW')
         context.window.cursor_modal_set('PAINT_BRUSH')
         context.window_manager.modal_handler_add(self)
+        _painting[0] = True
         self._status()
         return {'RUNNING_MODAL'}
 
     def finish(self, context):
+        _painting[0] = False
         try:
             bpy.types.SpaceView3D.draw_handler_remove(self._handle, 'WINDOW')
         except Exception:
@@ -1936,6 +2127,33 @@ def draw_footer(layout):
                      icon='FILE_REFRESH')
     else:
         row.operator(SCATTERER_OT_update.bl_idname, text="Update Add-on", icon='FILE_REFRESH')
+    draw_github_box(box)
+
+
+def draw_github_box(layout):
+    col = layout.column(align=True)
+    sha = installed_sha()
+    p = _addon_prefs()
+    row = col.row(align=True)
+    if p is not None:
+        row.prop(p, "auto_update", text="Auto-update from GitHub")
+    else:
+        row.label(text="Auto-update from GitHub")
+    row.operator(SCATTERER_OT_github_check.bl_idname, text="", icon='URL')
+    if not online_allowed():
+        r = col.row()
+        r.alert = True
+        r.label(text="Blender is set to offline", icon='ERROR')
+        col.operator(SCATTERER_OT_allow_online.bl_idname, icon='WORLD')
+        return
+    if p is not None and not p.auto_update:
+        col.label(text="Off: use the button to check by hand", icon='INFO')
+    icons = {"checking": 'SORTTIME', "ready": 'IMPORT', "installing": 'IMPORT',
+             "error": 'ERROR', "ok": 'CHECKMARK'}
+    if _gh["msg"]:
+        col.label(text=_gh["msg"], icon=icons.get(_gh["state"], 'INFO'))
+    if sha:
+        col.label(text=f"Installed build: {sha[:7]}", icon='FILE_SCRIPT')
 
 
 def _scatter_count(context, ob):
@@ -2091,6 +2309,9 @@ classes = (
     SCATTERER_OT_storage_refresh,
     SCATTERER_OT_storage_open,
     SCATTERER_OT_update,
+    SCATTERER_OT_github_check,
+    SCATTERER_OT_allow_online,
+    ScattererPreferences,
     SCATTERER_UL_storage,
     SCATTERER_MT_storage_pick,
     VIEW3D_PT_scatterer,
@@ -2117,6 +2338,7 @@ def register():
     bpy.app.timers.register(_storage_first_refresh, first_interval=0.2)
     if not bpy.app.background:
         bpy.app.timers.register(_thumbs_at_start, first_interval=2.0)
+        bpy.app.timers.register(_gh_timer, first_interval=3.0, persistent=True)
 
 
 def unregister():
@@ -2131,7 +2353,8 @@ def unregister():
         bpy.app.handlers.load_post.remove(_storage_on_load)
     if _watch_models in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_watch_models)
-    for t in (_storage_first_refresh, _thumbs_at_start, _apply_models):
+    _painting[0] = False
+    for t in (_storage_first_refresh, _thumbs_at_start, _apply_models, _gh_timer):
         if bpy.app.timers.is_registered(t):
             bpy.app.timers.unregister(t)
     global _previews
